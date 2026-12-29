@@ -2,6 +2,8 @@
 
 **Predict Demand. Prevent Crowding. Move Smarter.**
 
+🚀 **Live Demo:** https://smart-bus-system-shts.onrender.com
+
 TRANSITIQ is a public-transport intelligence platform for the Hubballi–Dharwad twin cities. It puts the real
 HDBRTS bus network (GTFS) on an OpenStreetMap map. Riders report crowding and missed boardings. Demand is
 estimated with an explainable model. A standalone dispatch engine recommends relief buses, and operators approve
