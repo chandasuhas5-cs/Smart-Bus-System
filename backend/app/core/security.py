@@ -19,6 +19,8 @@ from app.core.config import settings
 from app.database.db import get_conn, iso, one, rows, transaction, utcnow
 
 SESSION_COOKIE = "tiq_session"
+OPERATOR_GATE_COOKIE = "tiq_op_gate"
+OPERATOR_GATE_MINUTES = 30
 ROLES = ("passenger", "operator", "admin")
 _ph = PasswordHasher()  # argon2-cffi default = Argon2id with per-hash random salt
 _DUMMY_HASH = _ph.hash(secrets.token_urlsafe(16))
@@ -88,6 +90,7 @@ class RateLimiter:
 
 
 login_ip_limiter = RateLimiter(20, 300)     # 20 login attempts per IP per 5 min
+operator_gate_limiter = RateLimiter(10, 300)  # 10 operator key attempts per IP per 5 min
 register_limiter = RateLimiter(5, 3600)
 reset_limiter = RateLimiter(5, 3600)
 mfa_limiter = RateLimiter(6, 300)
@@ -240,6 +243,37 @@ def revoke_all_sessions(user_id: int) -> None:
 
 def csrf_ok(session: dict, supplied: str | None) -> bool:
     return bool(supplied) and hmac.compare_digest(session["csrf"], supplied)
+
+
+# ----------------------------------------------------------------------------- operator access gate
+def _op_gate_sig(expires_ts: int, nonce: str) -> str:
+    msg = f"{expires_ts}.{nonce}".encode()
+    return hmac.new(settings.storage_secret.encode(), msg, hashlib.sha256).hexdigest()
+
+
+def verify_operator_access_key(supplied: str) -> bool:
+    expected = settings.operator_access_key
+    if not expected or not supplied:
+        return False
+    return hmac.compare_digest(expected, supplied.strip())
+
+
+def create_operator_gate_token() -> str:
+    exp = int(time.time()) + OPERATOR_GATE_MINUTES * 60
+    nonce = secrets.token_urlsafe(12)
+    return f"{exp}.{nonce}.{_op_gate_sig(exp, nonce)}"
+
+
+def verify_operator_gate_token(token: str | None) -> bool:
+    if not token or not settings.operator_access_key:
+        return False
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    exp_s, nonce, sig = parts
+    if not exp_s.isdigit() or int(exp_s) < int(time.time()):
+        return False
+    return hmac.compare_digest(_op_gate_sig(int(exp_s), nonce), sig)
 
 
 # ----------------------------------------------------------------------------- TOTP MFA

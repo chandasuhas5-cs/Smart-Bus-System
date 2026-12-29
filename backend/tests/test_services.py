@@ -80,10 +80,13 @@ def test_simulation_reports_only_calculated_changes(app):
         simulation.run(simulation.Scenario(demand_multiplier=50))
 
 
-def test_relief_dispatch_alert_reaches_passengers(app):
-    from app.services import dispatch_service, passenger
+def test_relief_dispatch_alert_reaches_passengers(app, monkeypatch):
+    from app.services import dispatch_service, network, passenger
     from app.core import security
     from tests.conftest import make_user
+    # Pin to morning peak (08:00 local) so the test does not depend on the wall clock.
+    peak = network.now_local().replace(hour=8, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(network, "now_local", lambda: peak)
     recs = dispatch_service.recommendations()["recommendations"]
     assert recs, "expected at least one relief recommendation"
     rec = recs[0]
@@ -94,3 +97,70 @@ def test_relief_dispatch_alert_reaches_passengers(app):
     assert not any(r["route_id"] == rec["route_id"] and r["bus_id"] == rec["bus_id"] for r in after)
     msgs = [a for a in passenger.alerts_for(rider_id) if a["kind"] == "relief_dispatch"]
     assert msgs and msgs[0]["route_id"] == rec["route_id"]
+
+
+def test_operator_sees_bookings_and_can_allocate_bus(app, client):
+    from app.services import dispatch_service, network, passenger
+    from tests.conftest import login, make_user
+
+    r = next(x for x in network.all_routes() if x["stop_count"] >= 2 and x["trip_count"] > 0)
+    stops = network.route_stops(r["route_id"])
+    rider_id, _, _ = make_user(("passenger",))
+    bk = passenger.create_booking(rider_id, r["route_id"], stops[0]["stop_id"], stops[-1]["stop_id"])
+
+    # Passenger cannot read operator bookings
+    _, p_email, p_pw = make_user(("passenger",))
+    login(client, p_email, p_pw)
+    assert client.get("/api/operator/bookings").status_code == 403
+
+    # Operator sees the booking and can release & manually allocate a bus
+    _, o_email, o_pw = make_user(("operator",))
+    csrf, _ = login(client, o_email, o_pw)
+    h = {"x-csrf-token": csrf}
+    res = client.get("/api/operator/bookings")
+    assert res.status_code == 200
+    data = res.json()
+    assert any(b["booking_id"] == bk["booking_id"] for b in data["bookings"])
+    free = data["available_buses"]
+    if not free:
+        rel_bus = dispatch_service.build_system()[0].fleet
+        rid_bus = next(bid for bid, b in rel_bus.items() if b.status.value == "ReliefDispatch")
+        assert client.post(f"/api/operator/buses/{rid_bus}/release", headers=h).status_code == 200
+        bus_id = rid_bus
+    else:
+        bus_id = free[0]["bus_id"]
+    assign = client.post("/api/operator/dispatch/assign",
+                         json={"route_id": r["route_id"], "bus_id": bus_id}, headers=h)
+    assert assign.status_code == 200 and assign.json()["status"] == "ReliefDispatch"
+    alerts = passenger.alerts_for(rider_id)
+    assert any(a["kind"] == "relief_dispatch" and a["route_id"] == r["route_id"] for a in alerts)
+
+
+def test_demo_checkout_payment_methods_and_refund(app, passenger):
+    from app.services import network
+    client, csrf = passenger
+    h = {"x-csrf-token": csrf}
+    r = next(x for x in network.all_routes() if x["stop_count"] >= 2 and x["trip_count"] > 0)
+    stops = network.route_stops(r["route_id"])
+    base = {"route_id": r["route_id"], "origin_stop": stops[0]["stop_id"], "destination_stop": stops[-1]["stop_id"]}
+
+    # Invalid payment method rejected
+    assert client.post("/api/bookings", json={**base, "payment_method": "Crypto"}, headers=h).status_code == 422
+
+    # Demo UPI payment creates Demo Paid + DEMO- reference
+    b1 = client.post("/api/bookings", json={**base, "payment_method": "UPI (Demo)"}, headers=h)
+    assert b1.status_code == 201
+    d1 = b1.json()
+    assert d1["payment_method"] == "UPI (Demo)"
+    assert d1["payment_status"] == "Demo Paid"
+    assert d1["payment_ref"] and d1["payment_ref"].startswith("DEMO-")
+
+    # Cancelling a Demo Paid booking flips status to Refunded (Demo)
+    canc = client.post(f"/api/bookings/{d1['booking_id']}/status", json={"status": "Cancelled"}, headers=h)
+    assert canc.status_code == 200 and canc.json()["payment_status"] == "Refunded (Demo)"
+
+    # Pay on boarding has no payment_ref
+    b2 = client.post("/api/bookings", json={**base, "payment_method": "Pay on boarding"}, headers=h)
+    assert b2.status_code == 201
+    d2 = b2.json()
+    assert d2["payment_status"] == "Pay on boarding" and d2["payment_ref"] is None

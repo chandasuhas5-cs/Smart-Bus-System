@@ -8,6 +8,7 @@ from datetime import timedelta
 from functools import lru_cache
 
 from app.algorithms.smart_transit_dispatch import Booking as EngineBooking, BookingStatus
+from app.core.config import settings
 from app.database.db import get_conn, iso, one, rows, transaction, utcnow
 from app.services import dispatch_service, network, queue_model
 
@@ -125,23 +126,58 @@ def plan_journey(origin: str, destination: str, max_results: int = 6) -> dict:
             "data_label": "Times: SCHEDULED (GTFS). Waits and crowding: ESTIMATED."}
 
 
-# ------------------------------------------------------------------ bookings
-def create_booking(user_id: int, route_id: str, origin: str, destination: str) -> dict:
+# ------------------------------------------------------------------ bookings & demo checkout
+PAYMENT_METHODS = ("UPI (Demo)", "Card (Demo)", "Pay on boarding")
+
+
+def quote_fare(route_id: str, origin: str, destination: str) -> dict:
+    """Validate stops on a route and return the server-computed prototype fare."""
     stops = network.route_stops(route_id)
     if not stops:
         raise LookupError("Unknown route")
-    seq = {s["stop_id"]: s["seq"] for s in stops}
-    if origin not in seq or destination not in seq or seq[origin] >= seq[destination]:
+    stop_map = {s["stop_id"]: s for s in stops}
+    if origin not in stop_map or destination not in stop_map or stop_map[origin]["seq"] >= stop_map[destination]["seq"]:
         raise ValueError("Origin must come before destination on this route")
+    rmap = network.route_map()[route_id]
+    with get_conn() as conn:
+        fare = (one(conn, "SELECT ticket_fare FROM route_operations WHERE route_id=?", (route_id,))
+                or {"ticket_fare": 20.0})["ticket_fare"]
+    return {
+        "route_id": route_id, "short_name": rmap["short_name"], "long_name": rmap["long_name"],
+        "origin_stop": origin, "origin_name": stop_map[origin]["name"],
+        "destination_stop": destination, "destination_name": stop_map[destination]["name"],
+        "fare_paid": fare,
+    }
+
+
+def create_booking(user_id: int, route_id: str, origin: str, destination: str,
+                   payment_method: str = "Pay on boarding") -> dict:
+    if payment_method not in PAYMENT_METHODS:
+        raise ValueError(f"Unsupported payment method: {payment_method}")
+    q = quote_fare(route_id, origin, destination)
+    fare = q["fare_paid"]
+    is_demo_paid = payment_method in ("UPI (Demo)", "Card (Demo)")
+    payment_status = "Demo Paid" if is_demo_paid else "Pay on boarding"
+    payment_ref = "DEMO-" + secrets.token_hex(3).upper() if is_demo_paid else None
+    created_at = iso()
     with get_conn() as conn, transaction(conn):
         active = one(conn, "SELECT COUNT(*) c FROM bookings WHERE user_id=? AND status IN ('Booked','Waiting')", (user_id,))["c"]
         if active >= 5:
             raise ValueError("You can hold at most 5 active bookings")
-        fare = (one(conn, "SELECT ticket_fare FROM route_operations WHERE route_id=?", (route_id,)) or {"ticket_fare": 20.0})["ticket_fare"]
         bid = "BK-" + secrets.token_hex(4).upper()
-        conn.execute("INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?, 'USER')",
-                     (bid, user_id, route_id, origin, destination, fare, "Booked", iso()))
-    return {"booking_id": bid, "route_id": route_id, "fare_paid": fare, "status": "Booked"}
+        conn.execute(
+            "INSERT INTO bookings (booking_id, user_id, route_id, origin_stop, destination_stop, fare_paid, "
+            "status, created_at, source, payment_method, payment_status, payment_ref) "
+            "VALUES (?,?,?,?,?,?,?,?, 'USER', ?,?,?)",
+            (bid, user_id, route_id, origin, destination, fare, "Booked", created_at,
+             payment_method, payment_status, payment_ref),
+        )
+    return {
+        "booking_id": bid, "route_id": route_id, "short_name": q["short_name"],
+        "origin_name": q["origin_name"], "destination_name": q["destination_name"],
+        "fare_paid": fare, "status": "Booked", "created_at": created_at,
+        "payment_method": payment_method, "payment_status": payment_status, "payment_ref": payment_ref,
+    }
 
 
 def list_bookings(user_id: int) -> list[dict]:
@@ -161,8 +197,12 @@ def change_booking_status(user_id: int, booking_id: str, new_status: str) -> dic
         eb = EngineBooking(b["booking_id"], str(user_id), b["route_id"], b["origin_stop"], b["destination_stop"],
                            b["fare_paid"], _status=BookingStatus(b["status"]))
         eb.update_status(new_status)
-        conn.execute("UPDATE bookings SET status=? WHERE booking_id=?", (eb.status.value, booking_id))
-    return {"booking_id": booking_id, "status": eb.status.value}
+        pay_status = b.get("payment_status") or "Pay on boarding"
+        if eb.status is BookingStatus.CANCELLED and pay_status == "Demo Paid":
+            pay_status = "Refunded (Demo)"
+        conn.execute("UPDATE bookings SET status=?, payment_status=? WHERE booking_id=?",
+                     (eb.status.value, pay_status, booking_id))
+    return {"booking_id": booking_id, "status": eb.status.value, "payment_status": pay_status}
 
 
 # ------------------------------------------------------------------ BusPulse & alerts
@@ -175,7 +215,7 @@ def bus_pulse(stop_id: str) -> dict:
     for a in arrivals:
         c = cond.get(a["route_id"], {})
         lf = c.get("load_factor") or 0.0
-        cap = round(c["capacity"] / c["buses"]) if c.get("buses") else 60
+        cap = round(c["capacity"] / c["buses"]) if c.get("buses") else settings.bus_capacity
         hour = (a["departure_sec"] // 3600) % 24
         if hour != now.hour and c.get("capacity"):
             # later departures: that hour's forecast, not the current hour's reports

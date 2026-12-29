@@ -54,6 +54,15 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 def init_db(path: Path | None = None) -> None:
     with get_conn(path) as conn:
         conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+        # Additive migration for existing databases created before demo checkout fields.
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(bookings)").fetchall()}
+        for col, ddl in (
+            ("payment_method", "TEXT NOT NULL DEFAULT 'Pay on boarding'"),
+            ("payment_status", "TEXT NOT NULL DEFAULT 'Pay on boarding'"),
+            ("payment_ref", "TEXT"),
+        ):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE bookings ADD COLUMN {col} {ddl}")
 
 
 def rows(conn: sqlite3.Connection, sql: str, params: tuple | dict = ()) -> list[dict]:

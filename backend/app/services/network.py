@@ -216,6 +216,11 @@ def clear_caches() -> None:
     for fn in (active_service_ids, trips_per_hour, network_bounds, all_routes, all_stops, route_stops,
                shape_coords, route_length_km, routes_at_stop, stop_fractions):
         fn.cache_clear()
+    try:
+        from app.services import passenger
+        passenger._places.cache_clear()
+    except Exception:
+        pass
 
 
 def service_day(offset_days: int = 0) -> date:

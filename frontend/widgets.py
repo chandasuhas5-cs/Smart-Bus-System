@@ -35,14 +35,14 @@ def route_options(only_with_trips: bool = True) -> dict[str, str]:
 
 def stop_select(label: str, on_change: Callable | None = None, value: str | None = None) -> ui.select:
     sel = ui.select(stop_options(), label=label, with_input=True, value=value, on_change=on_change) \
-        .props('outlined dense options-dense use-input input-debounce="200" color=cyan behavior=menu').classes("w-full")
+        .props('outlined dense options-dense use-input input-debounce="200" color=primary behavior=menu').classes("w-full")
     return sel
 
 
 def route_select(label: str = "Route", on_change: Callable | None = None, value: str | None = None,
                  options: dict[str, str] | None = None) -> ui.select:
     return ui.select(options or route_options(), label=label, with_input=True, value=value, on_change=on_change) \
-        .props('outlined dense options-dense use-input input-debounce="200" color=cyan behavior=menu').classes("w-full")
+        .props('outlined dense options-dense use-input input-debounce="200" color=primary behavior=menu').classes("w-full")
 
 
 def defer(fn: Callable, *args) -> None:

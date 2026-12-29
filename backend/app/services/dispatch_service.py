@@ -193,3 +193,73 @@ def set_route_baseline(user: dict, route_id: str, baseline: int | None) -> None:
     with get_conn() as conn:
         conn.execute("UPDATE route_operations SET baseline_override=? WHERE route_id=?", (baseline, route_id))
     audit.log(user, "demand.update", route_id, {"baseline": baseline})
+
+
+def active_bookings(limit: int = 100) -> list[dict]:
+    """All active passenger bookings with route load context for the Operator portal."""
+    system, _ = build_system()
+    snap = {r["route_id"]: r for r in route_snapshot(system)}
+    with get_conn() as conn:
+        items = rows(conn, """SELECT b.booking_id, b.user_id, u.name AS passenger_name, u.email AS passenger_email,
+                                     b.route_id, rt.short_name, rt.long_name,
+                                     so.name AS origin_name, sd.name AS destination_name,
+                                     b.fare_paid, b.status, b.created_at,
+                                     b.payment_method, b.payment_status, b.payment_ref
+                              FROM bookings b
+                              JOIN users u ON u.id=b.user_id
+                              JOIN routes rt ON rt.route_id=b.route_id
+                              JOIN stops so ON so.stop_id=b.origin_stop
+                              JOIN stops sd ON sd.stop_id=b.destination_stop
+                              WHERE b.status IN ('Booked','Waiting','Boarded')
+                              ORDER BY b.created_at DESC LIMIT ?""", (limit,))
+    for item in items:
+        info = snap.get(item["route_id"], {})
+        item["buses"] = info.get("buses", 0)
+        item["load_factor"] = info.get("load_factor")
+        item["overcrowded"] = info.get("overcrowded", False)
+    return items
+
+
+def available_buses() -> list[dict]:
+    with get_conn() as conn:
+        return rows(conn, "SELECT bus_id, capacity, depot, operating_cost_per_trip "
+                          "FROM buses WHERE status='Available' ORDER BY bus_id")
+
+
+def manual_assign_bus(user: dict, route_id: str, bus_id: str) -> dict:
+    """Operator manually assigns an Available bus to a route (e.g., to serve a passenger booking)."""
+    routes = network.route_map()
+    if route_id not in routes:
+        raise LookupError("Unknown route")
+    with _lock:
+        system, _ = build_system()
+        if bus_id not in system.fleet:
+            raise LookupError("Unknown bus")
+        bus = system.fleet[bus_id]
+        if not bus.is_available():
+            raise ValueError(f"Bus {bus_id} is not available (status: {bus.status.value}). Release it to the pool first.")
+        if route_id not in system.routes:
+            r = routes[route_id]
+            stops = [s["stop_id"] for s in network.route_stops(route_id)]
+            system.add_route(Route(route_id, f"{r['short_name']} {r['long_name'] or ''}".strip(), stops, WINDOW_MINS, 20.0))
+        system.assign_bus(bus_id, route_id, is_relief=True)
+        route = system.routes[route_id]
+        rec_meta = {"manual": True, "route_id": route_id, "route_name": route.name, "bus_id": bus_id}
+        with get_conn() as conn, transaction(conn):
+            _persist_bus(conn, bus)
+            conn.execute("INSERT INTO dispatch_history (at, route_id, bus_id, approved_by, extra_passengers, "
+                         "wait_saved_mins, net_gain, recommendation_json) VALUES (?,?,?,?,?,?,?,?)",
+                         (iso(), route_id, bus_id, user["id"], 0, 0.0, 0.0, json.dumps(rec_meta)))
+            conn.execute("INSERT INTO allocation_history (at, bus_id, route_id, action, actor_user_id, detail_json) "
+                         "VALUES (?,?,?,?,?,?)", (iso(), bus_id, route_id, "manual_assign", user["id"], None))
+            msg = (f"Relief bus {bus_id} assigned to {route.name}: expected wait now about "
+                   f"{route.estimate_avg_wait_time():.0f} min.")
+            affected = {r["user_id"] for r in rows(conn, "SELECT DISTINCT user_id FROM bookings WHERE route_id=? AND "
+                                                         "status IN ('Booked','Waiting','Boarded')", (route_id,))}
+            conn.execute("INSERT INTO alerts (user_id, route_id, kind, message, created_at) VALUES (NULL,?,?,?,?)",
+                         (route_id, "relief_dispatch", msg, iso()))
+            conn.executemany("INSERT INTO alerts (user_id, route_id, kind, message, created_at) VALUES (?,?,?,?,?)",
+                             [(u, route_id, "relief_dispatch", msg, iso()) for u in affected])
+    audit.log(user, "dispatch.manual_assign", f"{route_id}/{bus_id}", {"passengers_alerted": len(affected)})
+    return {"dispatched": bus_id, "route_id": route_id, "status": bus.status.value,
+            "new_wait_mins": round(route.estimate_avg_wait_time(), 1), "passengers_alerted": len(affected)}

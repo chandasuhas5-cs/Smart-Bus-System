@@ -31,6 +31,9 @@ def _err(path: str, msg: str) -> RedirectResponse:
 
 
 def _start_session(request: Request, user: dict, target: str | None = None) -> RedirectResponse:
+    prev = request.cookies.get(security.SESSION_COOKIE)
+    if prev:
+        security.revoke_session(prev)
     admin = "admin" in user["roles"]
     token = security.create_session(user, mfa_verified=not admin, ip=client_ip(request),
                                     ua=request.headers.get("user-agent"))
@@ -84,17 +87,19 @@ async def oauth_callback(provider: str, request: Request, code: str = "", state:
 
 # ------------------------------------------------------------------ local fallback
 @router.post("/auth/local/login")
-def local_login(request: Request, email: str = Form(..., max_length=254), password: str = Form(..., max_length=256)):
+def local_login(request: Request, email: str = Form(..., max_length=254), password: str = Form(..., max_length=256),
+                return_to: str = Form("/login")):
     if not settings.enable_local_login:
         raise HTTPException(404)
+    err_page = return_to if return_to in ("/login", "/operator-login") else "/login"
     ip = client_ip(request) or "?"
     if not security.login_ip_limiter.hit(ip):
-        return _err("/login", "Too many sign-in attempts. Wait a few minutes.")
+        return _err(err_page, "Too many sign-in attempts. Wait a few minutes.")
     try:
         user = security.authenticate_local(email, password)
     except security.AuthError as exc:
         audit.log(None, "auth.login_failed", email[:254], None, "failure", ip)
-        return _err("/login", str(exc))
+        return _err(err_page, str(exc))
     return _start_session(request, user)
 
 
@@ -116,6 +121,57 @@ def local_register(request: Request, name: str = Form(..., min_length=1, max_len
         return _err("/register", str(exc))
     user = security.authenticate_local(email, password)
     return _start_session(request, user)
+
+
+# ------------------------------------------------------------------ operator access gate & sign-up
+@router.post("/auth/operator/unlock")
+def operator_unlock(request: Request, key: str = Form(..., max_length=64)):
+    if not settings.operator_access_key:
+        return _err("/operator-login", "Operator access key sign-in is not configured on this server.")
+    ip = client_ip(request) or "?"
+    if not security.operator_gate_limiter.hit(ip):
+        return _err("/operator-login", "Too many attempts. Wait a few minutes.")
+    if not security.verify_operator_access_key(key):
+        audit.log(None, "auth.operator_gate_failed", None, None, "failure", ip)
+        return _err("/operator-login", "Invalid operator access key.")
+    resp = _redirect("/operator-login")
+    _cookie(resp, security.OPERATOR_GATE_COOKIE, security.create_operator_gate_token(),
+            security.OPERATOR_GATE_MINUTES * 60)
+    audit.log(None, "auth.operator_gate_unlocked", None, None, ip=ip)
+    return resp
+
+
+@router.post("/auth/operator/lock")
+def operator_lock():
+    resp = _redirect("/operator-login")
+    resp.delete_cookie(security.OPERATOR_GATE_COOKIE, path="/")
+    return resp
+
+
+@router.post("/auth/local/register-operator")
+def operator_register(request: Request, name: str = Form(..., min_length=1, max_length=80),
+                      email: str = Form(..., max_length=254), password: str = Form(..., max_length=256)):
+    if not settings.enable_local_login:
+        raise HTTPException(404)
+    if not security.verify_operator_gate_token(request.cookies.get(security.OPERATOR_GATE_COOKIE)):
+        return _err("/operator-login", "Enter the operator access key first.")
+    if not security.register_limiter.hit(client_ip(request) or "?"):
+        return _err("/operator-login", "Too many registrations from this network. Try later.")
+    if "@" not in email or len(email) < 5:
+        return _err("/operator-login", "Enter a valid email address.")
+    try:
+        # Gate-verified operator signup grants operator role only (separate from passenger accounts; never admin).
+        security.create_local_user(email, name, password, roles=("operator",),
+                                   granted_by="operator-access-key")
+    except ValueError as exc:
+        if str(exc) == "ACCOUNT_EXISTS":
+            return _redirect("/operator-login?info=" + quote("If that email can be registered, you can now sign in."))
+        return _err("/operator-login", str(exc))
+    user = security.authenticate_local(email, password)
+    audit.log(user, "auth.operator_register", "local", None, ip=client_ip(request))
+    resp = _start_session(request, user, target="/operator")
+    resp.delete_cookie(security.OPERATOR_GATE_COOKIE, path="/")
+    return resp
 
 
 @router.post("/auth/logout")

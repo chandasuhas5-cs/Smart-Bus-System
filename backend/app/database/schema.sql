@@ -114,7 +114,10 @@ CREATE TABLE IF NOT EXISTS bookings (
     route_id TEXT NOT NULL REFERENCES routes(route_id), origin_stop TEXT NOT NULL REFERENCES stops(stop_id),
     destination_stop TEXT NOT NULL REFERENCES stops(stop_id), fare_paid REAL NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('Booked','Waiting','Boarded','Completed','Cancelled')),
-    created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'USER'
+    created_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'USER',
+    payment_method TEXT NOT NULL DEFAULT 'Pay on boarding',
+    payment_status TEXT NOT NULL DEFAULT 'Pay on boarding',
+    payment_ref TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_bookings_user ON bookings(user_id);
 

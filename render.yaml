@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: transitiq
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: transitiq-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TRANSITIQ_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ENABLE_LOCAL_LOGIN
+        value: "true"
+      - key: DATABASE_PATH
+        value: /data/transitiq.db
+      - key: GTFS_ZIP_PATH
+        value: /data/hubballi.zip
+      - key: APP_SECRET_KEY
+        generateValue: true
+      - key: PUBLIC_URL
+        sync: false  # Set to your exact live URL, e.g. https://transitiq.onrender.com
+      - key: OPERATOR_ACCESS_KEY
+        sync: false  # Enter a strong secret key for /operator-login

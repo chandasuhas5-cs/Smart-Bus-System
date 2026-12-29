@@ -1,9 +1,9 @@
-"""TRANSITIQ design system for the NiceGUI frontend: page shell, cards, stats, data-label chips."""
+"""TRANSITIQ daylight design system (Snowpak-inspired crisp white + sky blue + obsidian CTAs)."""
 from __future__ import annotations
 
 import html
-from pathlib import Path
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterator
 
 from nicegui import ui
@@ -15,7 +15,7 @@ _V = int(max(f.stat().st_mtime for f in _STATIC.iterdir()))  # cache-busting ver
 
 HEAD = f"""
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" crossorigin="">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" crossorigin="">
@@ -23,12 +23,12 @@ HEAD = f"""
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" crossorigin=""></script>
 <link rel="stylesheet" href="/tiq-static/transitiq.css?v={_V}">
 <script src="/tiq-static/transitmap.js?v={_V}"></script>
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 """
 
-LABELS = {"REAL GTFS": "real", "SIMULATED": "sim", "ESTIMATED": "est", "USER-SUBMITTED": "user", "SYNTHETIC": "syn"}
-CROWD_COLORS = {"Low": "#34d399", "Moderate": "#eab308", "High": "#f97316", "Extreme": "#f05252"}
-CHART_TEXT = "#8a9bb8"
+LABELS = {"REAL GTFS": "real", "SIMULATED": "sim", "ESTIMATED": "est", "USER-SUBMITTED": "user", "SYNTHETIC": "syn", "DEMO": "sim"}
+CROWD_COLORS = {"Low": "#059669", "Moderate": "#d97706", "High": "#ea580c", "Extreme": "#dc2626"}
+CHART_TEXT = "#475569"
 
 
 def esc(s: object) -> str:
@@ -69,9 +69,9 @@ def stat(label: str, value: float | int | str, suffix: str = "", sub: str | None
          decimals: int = 0, data_label: str | None = None, delay: float = 0) -> None:
     with card("min-w-[180px] flex-1", delay):
         with ui.row().classes("items-center justify-between w-full"):
-            ui.label(label).classes("tiq-muted text-sm")
+            ui.label(label).classes("tiq-muted text-sm font-semibold")
             if icon:
-                ui.icon(icon).classes("text-cyan-300 text-xl")
+                ui.html(f'<span class="material-icons" style="font-size:20px;color:#0284c7;background:#e0f2fe;padding:7px;border-radius:10px">{esc(icon)}</span>', sanitize=False)
         if isinstance(value, (int, float)):
             ui.html(f'<div class="tiq-stat-value" data-count-to="{value}" data-dec="{decimals}" data-suffix="{esc(suffix)}">'
                     f'{value:,.{decimals}f}{esc(suffix)}</div>', sanitize=False)
@@ -88,22 +88,22 @@ def count_up() -> None:
     ui.run_javascript("window.TIQ && TIQ.countUp()")
 
 
-def bar(pct: float, color: str = "#22d3ee") -> None:
+def bar(pct: float, color: str = "#0284c7") -> None:
     w = max(0.0, min(100.0, pct))
     ui.html(f'<div class="tiq-bar"><span style="width:{w:.1f}%;background:{color}"></span></div>', sanitize=False).classes("w-full")
 
 
 def load_color(lf: float | None) -> str:
     if lf is None:
-        return "#22d3ee"
+        return "#0284c7"
     return CROWD_COLORS["Extreme"] if lf > 1.05 else CROWD_COLORS["High"] if lf > 0.9 else \
         CROWD_COLORS["Moderate"] if lf > 0.6 else CROWD_COLORS["Low"]
 
 
 def echart_base() -> dict:
-    return {"backgroundColor": "transparent", "textStyle": {"color": CHART_TEXT, "fontFamily": "Inter"},
-            "grid": {"left": 48, "right": 16, "top": 36, "bottom": 32},
-            "tooltip": {"trigger": "axis", "backgroundColor": "#111a2e", "borderColor": "#22304d", "textStyle": {"color": "#e6edf7"}},
+    return {"backgroundColor": "transparent", "textStyle": {"color": CHART_TEXT, "fontFamily": "Plus Jakarta Sans, Inter"},
+            "grid": {"left": 48, "right": 18, "top": 40, "bottom": 34},
+            "tooltip": {"trigger": "axis", "backgroundColor": "#ffffff", "borderColor": "#dbe7f2", "textStyle": {"color": "#0f172a"}},
             "legend": {"textStyle": {"color": CHART_TEXT}, "top": 0},
             "animationDuration": 700}
 
@@ -115,14 +115,19 @@ NAV = {
 }
 
 
-@contextmanager
-def shell(ctx: Ctx, active: str = "") -> Iterator[None]:
+def _apply_base() -> None:
     ui.add_head_html(HEAD)
-    ui.colors(primary="#22d3ee", secondary="#14b8a6", accent="#a78bfa", positive="#34d399", negative="#f05252", warning="#f5b83d", info="#22d3ee", dark="#111a2e", dark_page="#0a1020")
+    ui.colors(primary="#0284c7", secondary="#0d9488", accent="#0f172a", positive="#059669",
+              negative="#dc2626", warning="#d97706", info="#0284c7", dark="#0f172a", dark_page="#f1f6fb")
     ui.query("body").classes("tiq-page-fade")
-    with ui.header().classes("tiq-header px-4 py-2 items-center justify-between"):
+
+
+def _header(ctx: Ctx, active: str = "") -> None:
+    with ui.header().classes("tiq-header px-5 py-2.5 items-center justify-between"):
         with ui.row().classes("items-center gap-6 no-wrap"):
-            ui.html('<a href="/" class="tiq-brand text-lg">TRANSIT<b>IQ</b></a>', sanitize=False)
+            ui.html('<a href="/" class="tiq-brand text-lg">'
+                    '<span class="tiq-brand-mark"><span class="material-icons" style="font-size:18px">directions_bus</span></span>'
+                    '<span>TRANSIT<b>IQ</b></span></a>', sanitize=False)
             links = [("/", "Home")]
             if ctx.user:
                 for role in ("passenger", "operator", "admin"):
@@ -133,30 +138,49 @@ def shell(ctx: Ctx, active: str = "") -> Iterator[None]:
                 sanitize=False)
         with ui.row().classes("items-center gap-3 no-wrap"):
             if ctx.user:
-                ui.label(ctx.user["name"]).classes("tiq-muted text-sm hidden md:block")
-                with ui.button(icon="account_circle").props("flat round color=cyan"):
+                ui.label(ctx.user["name"]).classes("tiq-muted text-sm font-semibold hidden md:block")
+                with ui.button(icon="account_circle").props("flat round color=primary"):
                     with ui.menu().classes("tiq-card"):
-                        ui.label(ctx.user["email"]).classes("px-4 pt-3 text-sm tiq-muted")
-                        ui.label("Roles: " + ", ".join(ctx.user["roles"])).classes("px-4 text-xs tiq-muted")
+                        ui.label(ctx.user["email"]).classes("px-4 pt-3 text-sm font-semibold")
+                        ui.label("Roles: " + ", ".join(ctx.user["roles"])).classes("px-4 pb-1 text-xs tiq-muted")
                         for h, t in links[1:]:
                             ui.menu_item(t, on_click=lambda h=h: ui.navigate.to(h))
                         ui.html(f'<form method="post" action="/auth/logout" class="px-4 pb-3 pt-2">'
                                 f'<input type="hidden" name="csrf_token" value="{esc(ctx.csrf)}">'
-                                f'<button class="tiq-btn-ghost px-3 py-1 text-sm" style="border:1px solid #22304d;border-radius:8px">'
+                                f'<button class="tiq-btn-ghost px-3 py-1.5 text-sm cursor-pointer" style="width:100%">'
                                 f'Sign out</button></form>', sanitize=False)
             else:
-                ui.button("Sign in", on_click=lambda: ui.navigate.to("/login")).classes("tiq-btn-primary").props("unelevated no-caps")
-    with ui.column().classes("tiq-page gap-6"):
-        yield
+                ui.button("Operator", on_click=lambda: ui.navigate.to("/operator-login")) \
+                    .classes("tiq-btn-ghost hidden sm:inline-flex").props("flat no-caps size=sm")
+                ui.button("Passenger sign-in", on_click=lambda: ui.navigate.to("/login")) \
+                    .classes("tiq-btn-dark").props("unelevated no-caps")
+
+
+@contextmanager
+def shell(ctx: Ctx, active: str = "", full_bleed: bool = False) -> Iterator[None]:
+    _apply_base()
+    _header(ctx, active)
+    if full_bleed:
+        with ui.column().classes("w-full gap-0 p-0"):
+            yield
+    else:
+        with ui.column().classes("tiq-page gap-6"):
+            yield
     footer()
 
 
 def footer() -> None:
     ui.html("""
-    <footer style="border-top:1px solid #22304d;margin-top:24px">
-      <div class="tiq-page" style="padding-top:20px;padding-bottom:28px;font-size:13px;color:#8a9bb8;display:flex;flex-wrap:wrap;gap:24px;justify-content:space-between">
-        <div><span class="tiq-brand">TRANSIT<b>IQ</b></span><br>Predict Demand. Prevent Crowding. Move Smarter.</div>
-        <div style="max-width:620px">
+    <footer style="background:#ffffff;border-top:1px solid #dbe7f2;margin-top:32px">
+      <div class="tiq-page" style="padding-top:28px;padding-bottom:32px;font-size:13px;color:#5b7088;display:flex;flex-wrap:wrap;gap:28px;justify-content:space-between;align-items:flex-start">
+        <div style="max-width:300px">
+          <span class="tiq-brand" style="font-size:16px">
+            <span class="tiq-brand-mark" style="width:26px;height:26px"><span class="material-icons" style="font-size:15px">directions_bus</span></span>
+            <span>TRANSIT<b>IQ</b></span>
+          </span>
+          <div style="margin-top:8px;line-height:1.5">Predict Demand. Prevent Crowding. Move Smarter across Hubballi&ndash;Dharwad.</div>
+        </div>
+        <div style="max-width:660px;line-height:1.6">
           Map tiles &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.
           Routes, stops and timetables: Hubballi&ndash;Dharwad (HDBRTS) GTFS published by
           <a href="https://github.com/reclaimchennai/India_GTFS" target="_blank" rel="noopener">Reclaim Chennai / India_GTFS</a>.

@@ -97,7 +97,7 @@ def settings_view(ctx: Ctx) -> None:
             for k, v in cfg.items():
                 lo, hi = app_settings.BOUNDS[k]
                 inputs[k] = ui.number(labels[k], value=v, min=lo, max=hi, step=0.01 if hi <= 2 else 1) \
-                    .props("outlined dense color=cyan")
+                    .props("outlined dense color=primary")
 
         def save() -> None:
             user = ctx.check("admin", recent=True, next_url="/admin")
@@ -137,7 +137,9 @@ def fleet_admin(ctx: Ctx) -> None:
             {"name": "route", "label": "Route", "field": "short_name"}, {"name": "capacity", "label": "Capacity", "field": "capacity"},
             {"name": "cost", "label": "₹/trip", "field": "cost"}, {"name": "depot", "label": "Depot", "field": "depot"},
         ], rows=buses, row_key="bus_id", selection="single", pagination=12).props("dense flat").classes("w-full")
-        table.add_slot("top-right", r'''<q-input dense outlined debounce="250" v-model="props.filter" placeholder="Search" color="cyan"/>''')
+        with table.add_slot("top-right"):
+            ui.input(placeholder="Search buses, routes, depot...").props('dense outlined debounce="200" clearable color=primary') \
+                .bind_value(table, "filter")
 
         def act(action: str) -> None:
             user = ctx.check("admin", recent=True, next_url="/admin")
@@ -201,7 +203,7 @@ def gtfs_view(ctx: Ctx) -> None:
             ui.notify(f"Imported {stats['stops']} stops, {stats['routes']} routes, {stats['trips']} trips.", type="positive")
 
         ui.upload(label="Upload GTFS ZIP", auto_upload=True, on_upload=handle, max_file_size=MAX_GTFS_BYTES) \
-            .props('accept=".zip" color=cyan flat bordered').classes("w-full mt-2")
+            .props('accept=".zip" color=primary flat bordered').classes("w-full mt-2")
 
 
 def audit_view() -> None:

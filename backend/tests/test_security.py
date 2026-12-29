@@ -207,3 +207,37 @@ def test_oauth_state_single_use_and_browser_bound(client):
         oauth.consume_state("google", "st", "other-browser")
     with pytest.raises(oauth.OAuthError):   # consumed by the failed attempt: single use
         oauth.consume_state("google", "st", "bind")
+
+
+def test_operator_key_gate_and_signup(client):
+    # Without unlocking the gate, operator registration is rejected
+    r = client.post("/auth/local/register-operator",
+                    data={"name": "No Key", "email": "nokey@example.test", "password": "Strong-Pass-1234!"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and "error=" in r.headers["location"]
+
+    # Wrong key is rejected
+    r = client.post("/auth/operator/unlock", data={"key": "0000"}, follow_redirects=False)
+    assert r.status_code == 303 and "Invalid%20operator%20access%20key" in r.headers["location"]
+
+    # Correct key unlocks the gate cookie
+    r = client.post("/auth/operator/unlock", data={"key": "test-op-key"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/operator-login"
+
+    # Unlocked gate allows creating a separate operator-only account (never passenger or admin)
+    r = client.post("/auth/local/register-operator",
+                    data={"name": "New Op", "email": "newop@example.test", "password": "Strong-Pass-1234!",
+                          "role": "admin"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/operator"
+    roles = client.get("/api/auth/me").json()["user"]["roles"]
+    assert roles == ["operator"]
+    assert client.get("/api/buses").status_code == 200
+    assert client.get("/api/admin/users").status_code == 403
+
+
+def test_operator_gate_rate_limited(client):
+    for _ in range(10):
+        client.post("/auth/operator/unlock", data={"key": "wrong"}, follow_redirects=False)
+    r = client.post("/auth/operator/unlock", data={"key": "test-op-key"}, follow_redirects=False)
+    assert r.status_code == 303 and "Too%20many" in r.headers["location"]

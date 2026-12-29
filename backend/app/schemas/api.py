@@ -19,6 +19,7 @@ class BookingIn(BaseModel):
     route_id: str = ID
     origin_stop: str = ID
     destination_stop: str = ID
+    payment_method: Literal["UPI (Demo)", "Card (Demo)", "Pay on boarding"] = "Pay on boarding"
 
 
 class BookingStatusIn(BaseModel):

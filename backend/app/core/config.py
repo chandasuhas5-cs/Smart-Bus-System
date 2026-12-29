@@ -58,6 +58,7 @@ class Settings:
     admin_emails: frozenset[str] = field(default_factory=lambda: _csv("ADMIN_EMAILS"))
     operator_emails: frozenset[str] = field(default_factory=lambda: _csv("OPERATOR_EMAILS"))
     enable_local_login: bool = field(default_factory=lambda: _bool("ENABLE_LOCAL_LOGIN", True))
+    operator_access_key: str = field(default_factory=lambda: _env("OPERATOR_ACCESS_KEY"))
     google_client_id: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_ID"))
     google_client_secret: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_SECRET"))
     microsoft_client_id: str = field(default_factory=lambda: _env("MICROSOFT_CLIENT_ID"))

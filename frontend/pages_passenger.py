@@ -10,7 +10,7 @@ from frontend.theme import bar, card, chip, crowd_badge, esc, load_color, sectio
 from frontend.widgets import defer, focus_stop, map_view, route_select, show_route, stop_select
 
 MAP_ID = "passenger-map"
-ALL = ("passenger", "operator", "admin")
+ALL = ("passenger", "admin")
 
 
 @ui.page("/passenger", title="Passenger · TRANSITIQ")
@@ -79,10 +79,10 @@ def crowd_panel(ctx: Ctx, selects: list, set_stop) -> None:
     ui.label("Report how crowded your stop is right now.").classes("tiq-muted text-sm")
     sel = stop_select("Bus stop", lambda e: set_stop(e.value))
     selects.append(sel)
-    level = ui.toggle(["Low", "Moderate", "High", "Extreme"], value="Moderate").props("spread no-caps color=grey-9 toggle-color=cyan") \
+    level = ui.toggle(["Low", "Moderate", "High", "Extreme"], value="Moderate").props("spread no-caps color=blue-grey-1 text-color=dark toggle-color=primary") \
         .classes("w-full mt-2")
     count = ui.number("Passengers waiting (optional)", min=0, max=500, step=1, format="%d") \
-        .props("outlined dense color=cyan").classes("w-full")
+        .props("outlined dense color=primary").classes("w-full")
 
     def submit() -> None:
         user = ctx.check(*ALL)
@@ -159,31 +159,67 @@ def route_panel(ctx: Ctx) -> None:
                 ui.html(f'<div class="tiq-alert info">{esc(plan["explanation"])}</div>', sanitize=False).classes("w-full")
             for i, opt in enumerate(plan["options"]):
                 with ui.element("div").classes("tiq-card-flat p-3 w-full tiq-enter").style(
-                        f"animation-delay:{i * .05:.2f}s;{'border-color:#22d3ee' if i == 0 else ''}"):
+                        f"animation-delay:{i * .05:.2f}s;{'border-color:#0284c7' if i == 0 else ''}"):
                     with ui.row().classes("w-full justify-between items-center"):
                         ui.label(("Recommended · " if i == 0 else "") + ("Direct" if not opt["transfers"] else "1 transfer")) \
-                            .classes("font-semibold" + (" text-cyan-300" if i == 0 else ""))
+                            .classes("font-semibold" + (" text-sky-700" if i == 0 else ""))
                         ui.label(f"{opt['total_mins']:.0f} min").classes("tiq-mono text-lg")
                     ui.label(f"Ride {opt['ride_mins']:.0f} · wait {opt['wait_mins']:.0f} min · peak load "
                              f"{opt['peak_load_factor']:.0%}").classes("tiq-muted text-xs")
                     for leg in opt["legs"]:
                         with ui.row().classes("items-center gap-2 mt-1 no-wrap w-full"):
                             ui.button(leg["route"], on_click=lambda rid=leg["route_id"]: show_route(MAP_ID, rid)) \
-                                .props("dense outline no-caps color=cyan size=sm")
+                                .props("dense outline no-caps color=primary size=sm")
                             ui.label(f"{leg['from']} → {leg['to']} ({leg['stops']} stops)").classes("text-sm truncate")
                             crowd_badge(leg["crowding"])
                             if opt["transfers"]:
                                 ui.button("Book", icon="confirmation_number",
                                           on_click=lambda l=leg: book(ctx, l["route_id"], l["from_stop_id"], l["to_stop_id"])) \
-                                    .props("flat dense no-caps color=cyan size=sm")
+                                    .props("flat dense no-caps color=primary size=sm")
                     if not opt["transfers"]:
                         leg = opt["legs"][0]
                         ui.button("Book this trip", icon="confirmation_number",
                                   on_click=lambda l=leg: book(ctx, l["route_id"], l["from_stop_id"], l["to_stop_id"])) \
-                            .props("flat dense no-caps color=cyan").classes("mt-1")
+                            .props("flat dense no-caps color=primary").classes("mt-1")
             ui.label(plan["data_label"]).classes("tiq-muted text-xs")
 
     ui.button("Find routes", icon="search", on_click=search).classes("tiq-btn-primary w-full").props("unelevated no-caps")
+
+
+def _pay_color(status: str | None) -> str:
+    if status == "Demo Paid":
+        return "green-6"
+    if status == "Refunded (Demo)":
+        return "grey-7"
+    return "amber-8"
+
+
+def show_receipt_dialog(b: dict) -> None:
+    pay_method = b.get("payment_method") or "Pay on boarding"
+    pay_status = b.get("payment_status") or "Pay on boarding"
+    pay_ref = b.get("payment_ref")
+    with ui.dialog() as dlg, card("min-w-[320px] max-w-[420px]"):
+        with ui.row().classes("w-full items-center justify-between"):
+            ui.label("Booking ticket & receipt").classes("tiq-section-title")
+            chip("DEMO")
+        ui.html('<div class="tiq-alert info mt-1">Prototype receipt — <b>no real money</b> was charged.</div>',
+                sanitize=False).classes("w-full")
+        with ui.element("div").classes("tiq-card-flat p-3 w-full gap-1 flex flex-col mt-1"):
+            ui.label(f"Booking ID: {b['booking_id']}").classes("tiq-mono text-sm font-semibold text-sky-700")
+            ui.label(f"Route: {b['short_name']}").classes("text-sm")
+            ui.label(f"From: {b['origin_name']}").classes("text-sm")
+            ui.label(f"To: {b['destination_name']}").classes("text-sm")
+            ui.label(f"Fare: ₹{b['fare_paid']:.0f} (prototype fare)").classes("text-sm font-semibold")
+            ui.label(f"Payment method: {pay_method}").classes("tiq-muted text-xs mt-1")
+            with ui.row().classes("items-center gap-2"):
+                ui.label("Payment status:").classes("tiq-muted text-xs")
+                ui.badge(pay_status, color=_pay_color(pay_status))
+            if pay_ref:
+                ui.label(f"Reference: {pay_ref}").classes("tiq-mono tiq-muted text-xs")
+            ui.label(f"Status: {b['status']} · {b.get('created_at', '')}").classes("tiq-muted text-xs")
+        with ui.row().classes("justify-end w-full mt-2"):
+            ui.button("Close", on_click=dlg.close).classes("tiq-btn-primary").props("unelevated no-caps")
+    dlg.open()
 
 
 def book(ctx: Ctx, route_id: str, origin: str, dest: str) -> None:
@@ -191,12 +227,58 @@ def book(ctx: Ctx, route_id: str, origin: str, dest: str) -> None:
     if not user:
         return
     try:
-        b = passenger.create_booking(user["id"], route_id, origin, dest)
+        q = passenger.quote_fare(route_id, origin, dest)
     except (ValueError, LookupError) as exc:
         ui.notify(str(exc), type="warning")
         return
-    ui.notify(f"Booked {b['booking_id']} (fare ₹{b['fare_paid']:.0f}, prototype fare).", type="positive")
-    bookings.refresh()
+    with ui.dialog() as dlg, card("min-w-[340px] max-w-[440px]"):
+        with ui.row().classes("w-full items-center justify-between"):
+            ui.label("Demo checkout").classes("tiq-section-title")
+            chip("DEMO")
+        ui.html('<div class="tiq-alert info mt-1"><b>DEMO MODE</b> — no real charge is made. '
+                'Do not enter real card or banking details.</div>', sanitize=False).classes("w-full")
+        with ui.element("div").classes("tiq-card-flat p-3 w-full mt-1"):
+            ui.label(f"Route {q['short_name']}").classes("font-semibold")
+            ui.label(f"{q['origin_name']} → {q['destination_name']}").classes("tiq-muted text-sm")
+            ui.label(f"₹{q['fare_paid']:.0f}").classes("tiq-mono text-2xl text-sky-700 mt-1")
+            ui.label("Prototype distance-based fare").classes("tiq-muted text-xs")
+
+        ui.label("Choose payment option").classes("text-sm font-semibold mt-2")
+        method = ui.toggle(list(passenger.PAYMENT_METHODS), value="UPI (Demo)") \
+            .props("spread no-caps color=blue-grey-1 text-color=dark toggle-color=primary").classes("w-full")
+        note = ui.label("").classes("tiq-muted text-xs mt-1")
+
+        def update_note() -> None:
+            if method.value == "UPI (Demo)":
+                note.set_text("Simulates instant UPI approval (no UPI app opened, no money debited).")
+            elif method.value == "Card (Demo)":
+                note.set_text("Simulates instant card approval (demo token only — no card number required).")
+            else:
+                note.set_text("Reserves your booking now; pay the conductor on boarding.")
+
+        method.on_value_change(lambda: update_note())
+        update_note()
+
+        def confirm() -> None:
+            u = ctx.check(*ALL)
+            if not u:
+                dlg.close()
+                return
+            try:
+                b = passenger.create_booking(u["id"], route_id, origin, dest, payment_method=method.value)
+            except (ValueError, LookupError) as exc:
+                ui.notify(str(exc), type="warning")
+                return
+            dlg.close()
+            bookings.refresh()
+            ui.notify(f"Booked {b['booking_id']} ({b['payment_status']}).", type="positive")
+            show_receipt_dialog(b)
+
+        with ui.row().classes("justify-end w-full gap-2 mt-3"):
+            ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+            ui.button("Confirm booking (Demo)", icon="check_circle", on_click=confirm) \
+                .classes("tiq-btn-primary").props("unelevated no-caps")
+    dlg.open()
 
 
 @ui.refreshable
@@ -208,6 +290,17 @@ def missed_routes(ctx: Ctx, state: dict) -> None:
     opts = {r: f"{rmap[r]['short_name']} — {rmap[r]['long_name']}" for r in network.routes_at_stop(state["stop"])}
     rsel = route_select("Bus you couldn't board", options=opts)
     out = ui.column().classes("w-full")
+    queues_box = ui.column().classes("w-full gap-1 mt-3")
+
+    def render_queues() -> None:
+        queues_box.clear()
+        queues = queue_model.stop_queues(state["stop"])
+        if not queues:
+            return
+        with queues_box:
+            ui.label("Riders left behind at this stop").classes("text-sm font-semibold")
+            for q in queues[:6]:
+                ui.label(f"{q['short_name']}: {q['waiting']} waiting · headway {q['headway_mins']} min").classes("tiq-muted text-sm")
 
     def report() -> None:
         user = ctx.check(*ALL)
@@ -225,15 +318,12 @@ def missed_routes(ctx: Ctx, state: dict) -> None:
                 ui.label(f"You're #{r['queue_position']} in the queue for this route").classes("font-semibold")
                 ui.label(f"Headway ≈ {r['headway_mins']} min · expected free places on next bus ≈ "
                          f"{r['seats_expected_next_bus']}").classes("tiq-muted text-sm")
-                ui.label(f"Estimated additional wait: {r['estimated_extra_wait_mins']} min").classes("text-lg text-amber-300")
+                ui.label(f"Estimated additional wait: {r['estimated_extra_wait_mins']} min").classes("text-lg text-amber-700")
                 chip("ESTIMATED")
+        render_queues()
 
     ui.button("I couldn't board", icon="report", on_click=report).classes("tiq-btn-primary w-full").props("unelevated no-caps")
-    queues = queue_model.stop_queues(state["stop"])
-    if queues:
-        ui.label("Riders left behind at this stop").classes("text-sm font-semibold mt-3")
-        for q in queues[:6]:
-            ui.label(f"{q['short_name']}: {q['waiting']} waiting · headway {q['headway_mins']} min").classes("tiq-muted text-sm")
+    render_queues()
 
 
 @ui.refreshable
@@ -257,12 +347,19 @@ def bookings(ctx: Ctx) -> None:
         bookings.refresh()
 
     for b in items:
+        pay_method = b.get("payment_method") or "Pay on boarding"
+        pay_status = b.get("payment_status") or "Pay on boarding"
         with ui.element("div").classes("tiq-card-flat p-3 w-full"):
             with ui.row().classes("w-full justify-between items-center"):
                 ui.label(f"{b['booking_id']} · route {b['short_name']}").classes("font-semibold")
-                ui.badge(b["status"], color="cyan" if b["status"] in ("Booked", "Waiting", "Boarded") else "grey-8")
+                ui.badge(b["status"], color="primary" if b["status"] in ("Booked", "Waiting", "Boarded") else "grey-8")
             ui.label(f"{b['origin_name']} → {b['destination_name']} · ₹{b['fare_paid']:.0f}").classes("tiq-muted text-sm")
-            with ui.row().classes("gap-1"):
+            with ui.row().classes("items-center gap-2 mt-1"):
+                ui.badge(pay_status, color=_pay_color(pay_status))
+                ui.label(pay_method + (f" · {b['payment_ref']}" if b.get("payment_ref") else "")).classes("tiq-muted text-xs")
+            with ui.row().classes("gap-1 mt-1"):
+                ui.button("Receipt", icon="receipt_long", on_click=lambda b=b: show_receipt_dialog(b)) \
+                    .props("dense flat no-caps color=primary size=sm")
                 for s in nxt.get(b["status"], []):
                     ui.button(s, on_click=lambda bid=b["booking_id"], s=s: change(bid, s)) \
                         .props(f"dense flat no-caps color={'red-4' if s == 'Cancelled' else 'cyan'} size=sm")
@@ -277,8 +374,8 @@ async def alerts(ctx: Ctx) -> None:
              "stop_notice": "info", "relief_dispatch": "add_road"}
     for i, a in enumerate(items):
         with ui.row().classes("tiq-card-flat p-3 w-full no-wrap items-start tiq-enter").style(f"animation-delay:{i * .05:.2f}s"):
-            ui.icon(icons.get(a["kind"], "notifications")).classes("text-xl text-amber-300")
+            ui.icon(icons.get(a["kind"], "notifications")).classes("text-xl text-amber-700")
             with ui.column().classes("gap-0"):
                 ui.label(a["message"]).classes("text-sm")
                 ui.label(a.get("created_at") or a.get("data_label", "")).classes("tiq-muted text-xs")
-    ui.button("Refresh", icon="refresh", on_click=alerts.refresh).props("flat dense no-caps color=cyan")
+    ui.button("Refresh", icon="refresh", on_click=alerts.refresh).props("flat dense no-caps color=primary")

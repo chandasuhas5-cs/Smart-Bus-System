@@ -32,13 +32,17 @@ def operator_page(request: Request):
                                                    ("Allocation", "local_shipping"), ("Spacing", "straighten"),
                                                    ("Timetable", "event"), ("What-if Lab", "science"),
                                                    ("Analytics", "insights")]}
+        def view_on_map(route_id: str) -> None:
+            tabs.set_value(t["Crowd Radar"])
+            show_route(MAP_ID, route_id)
+
         with ui.tab_panels(tabs, value=t["Crowd Radar"], animated=True).classes("w-full bg-transparent"):
             with ui.tab_panel(t["Crowd Radar"]).classes("p-0"):
                 radar(ctx)
             with ui.tab_panel(t["Demand"]).classes("p-0"):
-                demand_tab(ctx)
+                demand_tab(ctx, view_on_map)
             with ui.tab_panel(t["Allocation"]).classes("p-0"):
-                allocation(ctx)
+                allocation(ctx, view_on_map)
             with ui.tab_panel(t["Spacing"]).classes("p-0"):
                 spacing(ctx)
             with ui.tab_panel(t["Timetable"]).classes("p-0"):
@@ -73,7 +77,7 @@ async def radar_list(ctx: Ctx) -> None:
         if not alerts:
             ui.label("No route is above the crowding threshold right now.").classes("tiq-muted")
         for r in alerts[:12]:
-            with ui.element("div").classes("w-full py-2 cursor-pointer").style("border-bottom:1px solid #22304d") \
+            with ui.element("div").classes("w-full py-2 cursor-pointer").style("border-bottom:1px solid #dbe7f2") \
                     .on("click", lambda rid=r["route_id"]: show_route(MAP_ID, rid)):
                 with ui.row().classes("w-full justify-between no-wrap"):
                     ui.label(r["name"]).classes("text-sm truncate")
@@ -81,7 +85,7 @@ async def radar_list(ctx: Ctx) -> None:
                 bar(min(100, (r["load_factor"] or 1.5) * 66), load_color(r["load_factor"]))
                 ui.label(f"demand {r['demand']} · capacity {r['capacity']} · wait ≈ {r['avg_wait_mins']} min") \
                     .classes("tiq-muted text-xs")
-        ui.button("Refresh", icon="refresh", on_click=radar_list.refresh).props("flat dense no-caps color=cyan")
+        ui.button("Refresh", icon="refresh", on_click=radar_list.refresh).props("flat dense no-caps color=primary")
     with card("w-full"):
         section_title("Latest rider reports", label="USER-SUBMITTED")
         reps = demand.recent_reports(limit=8)
@@ -95,7 +99,7 @@ async def radar_list(ctx: Ctx) -> None:
 
 
 # ----------------------------------------------------------------------------- Demand
-def demand_tab(ctx: Ctx) -> None:
+def demand_tab(ctx: Ctx, view_on_map) -> None:
     with ui.row().classes("w-full gap-6 items-start"):
         with card("flex-1 min-w-[320px]"):
             section_title("Busiest routes this hour", label="ESTIMATED")
@@ -107,7 +111,7 @@ def demand_tab(ctx: Ctx) -> None:
             chart = ui.echart(_profile_option([])).classes("w-full h-64")
             info = ui.label("").classes("tiq-muted text-sm")
             base = ui.number("Operator baseline (passengers / hour)", min=0, max=100000, step=1, format="%d") \
-                .props("outlined dense color=cyan").classes("w-full")
+                .props("outlined dense color=primary").classes("w-full")
 
             def pick(e) -> None:
                 if not e.value:
@@ -119,7 +123,6 @@ def demand_tab(ctx: Ctx) -> None:
                 info.set_text(f"Now: historical {p['historical']} · recent {p['recent_estimate'] or '—'} · uplift "
                               f"{p['calendar_uplift']} → estimate {p['estimated_demand']}"
                               + (" (operator override active)" if p["operator_override"] else ""))
-                show_route(MAP_ID, e.value)
 
             rsel = route_select("Route", on_change=pick)
 
@@ -140,15 +143,16 @@ def demand_tab(ctx: Ctx) -> None:
             with ui.row().classes("gap-2"):
                 ui.button("Set baseline", on_click=lambda: save()).classes("tiq-btn-primary").props("unelevated no-caps")
                 ui.button("Clear override", on_click=lambda: save(True)).classes("tiq-btn-ghost").props("outline no-caps")
+                ui.button("Show on map", icon="map", on_click=lambda: view_on_map(rsel.value) if rsel.value else ui.notify("Choose a route first.", type="warning")).classes("tiq-btn-ghost").props("outline no-caps")
 
 
 def _profile_option(prof: list[dict]) -> dict:
     o = echart_base()
     o.update({"xAxis": {"type": "category", "data": [f"{p['hour']:02d}" for p in prof]},
-              "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "#22304d"}}},
-              "series": [{"name": "Historical demand (synthetic)", "type": "bar", "itemStyle": {"color": "#14b8a6", "borderRadius": 4},
+              "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "#e2ecf5"}}},
+              "series": [{"name": "Historical demand (synthetic)", "type": "bar", "itemStyle": {"color": "#0d9488", "borderRadius": 4},
                           "data": [p["historical"] for p in prof]},
-                         {"name": "Seat capacity", "type": "line", "step": "middle", "itemStyle": {"color": "#f5b83d"},
+                         {"name": "Seat capacity", "type": "line", "step": "middle", "itemStyle": {"color": "#d97706"},
                           "data": [p["capacity"] for p in prof]}]})
     return o
 
@@ -173,17 +177,132 @@ async def demand_table(ctx: Ctx) -> None:
 
 
 # ----------------------------------------------------------------------------- Allocation
-def allocation(ctx: Ctx) -> None:
+def allocation(ctx: Ctx, view_on_map) -> None:
     with ui.row().classes("w-full gap-6 items-start"):
         with ui.column().classes("flex-1 min-w-[320px] gap-4"):
-            defer(recs_view, ctx)
+            defer(bookings_view, ctx, view_on_map)
+            defer(recs_view, ctx, view_on_map)
         with ui.column().classes("w-full lg:w-[420px] gap-4"):
             optimize_view(ctx)
-            fleet_view()
+            fleet_view(ctx)
 
 
 @ui.refreshable
-async def recs_view(ctx: Ctx) -> None:
+async def bookings_view(ctx: Ctx, view_on_map) -> None:
+    with card("w-full"):
+        section_title("Passenger bookings", "ALLOCATION QUEUE", "USER-SUBMITTED")
+        skel = ui.element("div").classes("tiq-skeleton w-full h-24")
+        items = await run.io_bound(dispatch_service.active_bookings)
+        free = await run.io_bound(dispatch_service.available_buses)
+        skel.delete()
+        ui.label(f"{len(items)} active booking(s) · {len(free)} free bus(es) ready to allocate.").classes("tiq-muted text-xs")
+        if not items:
+            ui.label("No active passenger bookings right now.").classes("tiq-muted mt-2 text-sm")
+        for i, b in enumerate(items):
+            with ui.element("div").classes("tiq-card-flat p-3 w-full mt-2 tiq-enter").style(f"animation-delay:{i * .04:.2f}s"):
+                with ui.row().classes("w-full justify-between items-center no-wrap"):
+                    ui.label(f"{b['booking_id']} · route {b['short_name']}").classes("font-semibold")
+                    ui.badge(b["status"], color="primary")
+                ui.label(f"{b['passenger_name']} ({b['passenger_email']})").classes("tiq-muted text-xs")
+                ui.label(f"{b['origin_name']} → {b['destination_name']} · ₹{b['fare_paid']:.0f}").classes("text-sm")
+                pay_status = b.get("payment_status") or "Pay on boarding"
+                pay_method = b.get("payment_method") or "Pay on boarding"
+                pay_color = "green-6" if pay_status == "Demo Paid" else "amber-8"
+                with ui.row().classes("items-center gap-2 mt-1"):
+                    ui.badge(pay_status, color=pay_color)
+                    ui.label(pay_method + (f" · {b['payment_ref']}" if b.get("payment_ref") else "")).classes("tiq-muted text-xs")
+                lf_txt = f"{b['load_factor']:.0%}" if b["load_factor"] is not None else "—"
+                ui.label(f"Currently {b['buses']} bus(es) assigned · est. load {lf_txt}").classes("tiq-muted text-xs")
+                with ui.row().classes("gap-2 mt-2"):
+                    ui.button("Allocate bus", icon="directions_bus",
+                              on_click=lambda b=b: open_allocate_dialog(ctx, b["route_id"], f"{b['short_name']} ({b['booking_id']})")) \
+                        .classes("tiq-btn-primary").props("unelevated no-caps size=sm")
+                    ui.button("Show route", on_click=lambda rid=b["route_id"]: view_on_map(rid)) \
+                        .classes("tiq-btn-ghost").props("outline no-caps size=sm")
+        ui.button("Refresh", icon="refresh", on_click=bookings_view.refresh).props("flat dense no-caps color=primary")
+
+
+def open_allocate_dialog(ctx: Ctx, route_id: str, label: str) -> None:
+    free = dispatch_service.available_buses()
+    with get_conn() as conn:
+        relief = rows(conn, "SELECT b.bus_id, b.assigned_route_id, r.short_name FROM buses b "
+                            "LEFT JOIN routes r ON r.route_id=b.assigned_route_id "
+                            "WHERE b.status='ReliefDispatch' ORDER BY b.bus_id")
+    with ui.dialog() as dlg, card("min-w-[340px] max-w-[440px]"):
+        ui.label("Allocate a bus").classes("tiq-section-title")
+        ui.label(f"Route: {label}").classes("text-sm")
+        if not free:
+            ui.html('<div class="tiq-alert error mt-2">No buses are currently <b>Available</b> in the reserve pool. '
+                    'Release a relief bus below (or run <b>Fleet rebalancing</b>) to free one up.</div>',
+                    sanitize=False).classes("w-full")
+            if relief:
+                r_opts = {r["bus_id"]: f"{r['bus_id']} (currently on {r['short_name'] or r['assigned_route_id']})" for r in relief}
+                rsel = ui.select(r_opts, value=relief[0]["bus_id"], label="Release relief bus") \
+                    .props("outlined dense color=primary").classes("w-full mt-2")
+
+                async def release_and_allocate() -> None:
+                    user = ctx.check(*OPS, recent=True, next_url="/operator")
+                    if not user:
+                        dlg.close()
+                        return
+                    if not rsel.value:
+                        ui.notify("Choose a relief bus first.", type="warning")
+                        return
+                    try:
+                        await run.io_bound(dispatch_service.release_bus, user, rsel.value)
+                        res = await run.io_bound(dispatch_service.manual_assign_bus, user, route_id, rsel.value)
+                    except (LookupError, ValueError) as exc:
+                        ui.notify(str(exc), type="warning")
+                        return
+                    ui.notify(f"{res['dispatched']} reassigned to {label}. "
+                              f"{res['passengers_alerted']} passenger(s) with bookings alerted.", type="positive")
+                    dlg.close()
+                    bookings_view.refresh()
+                    recs_view.refresh()
+                    fleet_view.refresh()
+
+                with ui.row().classes("justify-end w-full gap-2 mt-3"):
+                    ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+                    ui.button("Release & allocate", icon="swap_horiz", on_click=release_and_allocate) \
+                        .classes("tiq-btn-primary").props("unelevated no-caps")
+            else:
+                with ui.row().classes("justify-end w-full mt-2"):
+                    ui.button("Close", on_click=dlg.close).props("flat no-caps")
+            dlg.open()
+            return
+        opts = {b["bus_id"]: f"{b['bus_id']} ({b['capacity']} seats · {b.get('depot') or 'reserve'})" for b in free}
+        bsel = ui.select(opts, value=free[0]["bus_id"], label="Available bus").props("outlined dense color=primary").classes("w-full mt-2")
+        ui.label("Assigns this bus as a relief dispatch and notifies passengers with bookings on the route.") \
+            .classes("tiq-muted text-xs")
+
+        async def go() -> None:
+            user = ctx.check(*OPS, recent=True, next_url="/operator")
+            if not user:
+                dlg.close()
+                return
+            if not bsel.value:
+                ui.notify("Choose a bus first.", type="warning")
+                return
+            try:
+                res = await run.io_bound(dispatch_service.manual_assign_bus, user, route_id, bsel.value)
+            except (LookupError, ValueError) as exc:
+                ui.notify(str(exc), type="warning")
+            else:
+                ui.notify(f"{res['dispatched']} allocated to route {label}. "
+                          f"{res['passengers_alerted']} passenger(s) with bookings alerted.", type="positive")
+            dlg.close()
+            bookings_view.refresh()
+            recs_view.refresh()
+            fleet_view.refresh()
+
+        with ui.row().classes("justify-end w-full gap-2 mt-2"):
+            ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+            ui.button("Allocate", on_click=go).classes("tiq-btn-primary").props("unelevated no-caps")
+    dlg.open()
+
+
+@ui.refreshable
+async def recs_view(ctx: Ctx, view_on_map) -> None:
     with card("w-full"):
         section_title("Relief trip recommendations", "DISPATCH ENGINE", "ESTIMATED")
         skel = ui.element("div").classes("tiq-skeleton w-full h-32")
@@ -197,7 +316,7 @@ async def recs_view(ctx: Ctx) -> None:
             with ui.element("div").classes("tiq-card-flat p-4 w-full mt-2 tiq-enter").style(f"animation-delay:{i * .05:.2f}s"):
                 with ui.row().classes("w-full justify-between items-center"):
                     ui.label(rec["route_name"]).classes("font-semibold")
-                    ui.label(f"net gain ₹{rec['net_gain']:,.0f}").classes("tiq-mono text-green-300")
+                    ui.label(f"net gain ₹{rec['net_gain']:,.0f}").classes("tiq-mono text-emerald-700")
                 ui.label(f"Send {rec['bus_id']} (start: {rec.get('first_stop') or '—'}) · +{rec['extra_passengers_served']} "
                          f"passengers · wait {rec['current_wait_mins']:.1f} → {rec['new_wait_mins']:.1f} min "
                          f"(saves {rec['wait_time_saved_mins']} min)").classes("tiq-muted text-sm")
@@ -205,14 +324,14 @@ async def recs_view(ctx: Ctx) -> None:
                 with ui.row().classes("gap-2 mt-2"):
                     ui.button("Approve dispatch", icon="check",
                               on_click=lambda rec=rec: confirm_dispatch(ctx, rec)).classes("tiq-btn-primary").props("unelevated no-caps")
-                    ui.button("Show route", on_click=lambda rid=rec["route_id"]: show_route(MAP_ID, rid)) \
+                    ui.button("Show route", on_click=lambda rid=rec["route_id"]: view_on_map(rid)) \
                         .classes("tiq-btn-ghost").props("outline no-caps")
         if r["fleet_shortages"]:
             ui.label(f"Fleet shortage on {len(r['fleet_shortages'])} overcrowded route(s): no free bus available.") \
-                .classes("text-amber-300 text-sm mt-3")
+                .classes("text-amber-700 text-sm mt-3")
             for s in r["fleet_shortages"][:6]:
                 ui.label(f"• {s['route_name']}").classes("tiq-muted text-xs")
-        ui.button("Refresh", icon="refresh", on_click=recs_view.refresh).props("flat dense no-caps color=cyan")
+        ui.button("Refresh", icon="refresh", on_click=recs_view.refresh).props("flat dense no-caps color=primary")
 
 
 def confirm_dispatch(ctx: Ctx, rec: dict) -> None:
@@ -236,6 +355,7 @@ def confirm_dispatch(ctx: Ctx, rec: dict) -> None:
                           "alert posted to all passengers" + (f" ({res['passengers_alerted']} with bookings notified directly)."
                                                           if res['passengers_alerted'] else "."), type="positive")
             dlg.close()
+            bookings_view.refresh()
             recs_view.refresh()
             fleet_view.refresh()
 
@@ -267,6 +387,7 @@ def optimize_view(ctx: Ctx) -> None:
                 for r in res["released"][:8]:
                     ui.label(f"← {r['bus_id']} from {rmap[r['from_route']]['short_name']}").classes("tiq-muted text-xs")
             if apply:
+                bookings_view.refresh()
                 fleet_view.refresh()
                 recs_view.refresh()
 
@@ -276,23 +397,46 @@ def optimize_view(ctx: Ctx) -> None:
 
 
 @ui.refreshable
-def fleet_view() -> None:
+def fleet_view(ctx: Ctx | None = None) -> None:
     with card("w-full"):
         section_title("Fleet status", label="SYNTHETIC")
         with get_conn() as conn:
             counts = rows(conn, "SELECT status, COUNT(*) n FROM buses GROUP BY status")
-            relief = rows(conn, "SELECT bus_id, assigned_route_id FROM buses WHERE status='ReliefDispatch'")
+            relief = rows(conn, "SELECT b.bus_id, b.assigned_route_id, r.short_name FROM buses b "
+                                "LEFT JOIN routes r ON r.route_id=b.assigned_route_id "
+                                "WHERE b.status='ReliefDispatch' ORDER BY b.bus_id")
         total = sum(c["n"] for c in counts) or 1
-        colors = {"Assigned": "#14b8a6", "ReliefDispatch": "#f5b83d", "Available": "#22d3ee", "Maintenance": "#a78bfa",
+        colors = {"Assigned": "#0d9488", "ReliefDispatch": "#d97706", "Available": "#0284c7", "Maintenance": "#a78bfa",
                   "Retired": "#64748b"}
         for c in counts:
             with ui.row().classes("w-full justify-between"):
                 ui.label(c["status"]).classes("text-sm")
                 ui.label(str(c["n"])).classes("tiq-mono text-sm")
-            bar(c["n"] / total * 100, colors.get(c["status"], "#22d3ee"))
+            bar(c["n"] / total * 100, colors.get(c["status"], "#0284c7"))
         if relief:
-            ui.label("On relief duty: " + ", ".join(f"{r['bus_id']}→{r['assigned_route_id']}" for r in relief[:8])) \
-                .classes("tiq-muted text-xs mt-2")
+            ui.label("On relief duty (release to make a bus available):").classes("tiq-muted text-xs mt-2")
+
+            def do_release(bid: str) -> None:
+                if not ctx:
+                    return
+                user = ctx.check(*OPS, recent=True, next_url="/operator")
+                if not user:
+                    return
+                try:
+                    dispatch_service.release_bus(user, bid)
+                except (LookupError, ValueError) as exc:
+                    ui.notify(str(exc), type="warning")
+                    return
+                ui.notify(f"{bid} released back to Available pool.", type="positive")
+                bookings_view.refresh()
+                recs_view.refresh()
+                fleet_view.refresh()
+
+            for r in relief[:10]:
+                with ui.row().classes("w-full items-center justify-between no-wrap"):
+                    ui.label(f"{r['bus_id']} → {r['short_name'] or r['assigned_route_id']}").classes("tiq-muted text-xs")
+                    ui.button("Release", on_click=lambda bid=r["bus_id"]: do_release(bid)) \
+                        .props("flat dense no-caps color=primary size=xs")
 
 
 # ----------------------------------------------------------------------------- Spacing
@@ -316,7 +460,7 @@ def spacing(ctx: Ctx) -> None:
                     .classes("font-semibold text-sm")
                 for i in h["issues"][:10]:
                     ui.label(f"{'⚠ Bunching' if i['type'] == 'bunching' else '⏳ Long gap'} {i['after']}–{i['before']}: "
-                             f"{i['detail']}").classes("text-sm " + ("text-orange-300" if i["type"] == "bunching" else "text-amber-300"))
+                             f"{i['detail']}").classes("text-sm " + ("text-orange-700" if i["type"] == "bunching" else "text-amber-700"))
                 if h["recommendation"]:
                     ui.html(f'<div class="tiq-alert info">{esc(h["recommendation"])}</div>', sanitize=False).classes("w-full mt-2")
 
@@ -327,13 +471,13 @@ def _gap_option(gaps: list[dict]) -> dict:
     o = echart_base()
     mean = sum(g["gap_mins"] for g in gaps) / len(gaps) if gaps else 0
     o.update({"xAxis": {"type": "category", "data": [g["after"] for g in gaps]},
-              "yAxis": {"type": "value", "name": "min", "splitLine": {"lineStyle": {"color": "#22304d"}}},
+              "yAxis": {"type": "value", "name": "min", "splitLine": {"lineStyle": {"color": "#e2ecf5"}}},
               "series": [{"type": "bar", "name": "Gap to next departure",
                           "data": [{"value": round(g["gap_mins"], 1), "itemStyle": {
                               "color": "#f97316" if g["gap_mins"] <= max(2, .35 * mean) else
-                              "#f5b83d" if g["gap_mins"] >= 1.8 * mean and g["gap_mins"] >= 20 else "#14b8a6",
+                              "#d97706" if g["gap_mins"] >= 1.8 * mean and g["gap_mins"] >= 20 else "#0d9488",
                               "borderRadius": 3}} for g in gaps],
-                          "markLine": {"data": [{"yAxis": round(mean, 1), "name": "average"}], "lineStyle": {"color": "#22d3ee"}}}]})
+                          "markLine": {"data": [{"yAxis": round(mean, 1), "name": "average"}], "lineStyle": {"color": "#0284c7"}}}]})
     return o
 
 
@@ -343,13 +487,13 @@ def timetable(ctx: Ctx) -> None:
         with card("flex-1 min-w-[300px]"):
             section_title("Class schedules")
             ui.label("Students are assumed to travel in the hour before class starts and when it ends.").classes("tiq-muted text-xs")
-            inst = ui.input("Institution").props("outlined dense color=cyan maxlength=120").classes("w-full")
+            inst = ui.input("Institution").props("outlined dense color=primary maxlength=120").classes("w-full")
             stop = stop_select("Nearest bus stop")
-            day = ui.select({i: d for i, d in enumerate(DAYS)}, value=0, label="Day").props("outlined dense color=cyan").classes("w-full")
+            day = ui.select({i: d for i, d in enumerate(DAYS)}, value=0, label="Day").props("outlined dense color=primary").classes("w-full")
             with ui.row().classes("w-full no-wrap gap-2"):
-                st = ui.input("Start (HH:MM)", value="09:00").props("outlined dense color=cyan").classes("flex-1")
-                en = ui.input("End (HH:MM)", value="16:00").props("outlined dense color=cyan").classes("flex-1")
-            n = ui.number("Expected students", min=1, max=20000, value=300, format="%d").props("outlined dense color=cyan").classes("w-full")
+                st = ui.input("Start (HH:MM)", value="09:00").props("outlined dense color=primary").classes("flex-1")
+                en = ui.input("End (HH:MM)", value="16:00").props("outlined dense color=primary").classes("flex-1")
+            n = ui.number("Expected students", min=1, max=20000, value=300, format="%d").props("outlined dense color=primary").classes("w-full")
 
             def add_class() -> None:
                 user = ctx.check(*OPS)
@@ -378,13 +522,13 @@ def timetable(ctx: Ctx) -> None:
             section_title("Special events")
             ui.label("40% of attendees are assumed to use the bus, arriving the hour before and leaving at the end.") \
                 .classes("tiq-muted text-xs")
-            name = ui.input("Event name").props("outlined dense color=cyan maxlength=120").classes("w-full")
+            name = ui.input("Event name").props("outlined dense color=primary maxlength=120").classes("w-full")
             estop = stop_select("Nearest bus stop")
-            edate = ui.input("Date (YYYY-MM-DD)", value=date.today().isoformat()).props("outlined dense color=cyan").classes("w-full")
+            edate = ui.input("Date (YYYY-MM-DD)", value=date.today().isoformat()).props("outlined dense color=primary").classes("w-full")
             with ui.row().classes("w-full no-wrap gap-2"):
-                es = ui.input("Start", value="18:00").props("outlined dense color=cyan").classes("flex-1")
-                ee = ui.input("End", value="21:00").props("outlined dense color=cyan").classes("flex-1")
-            att = ui.number("Expected attendance", min=1, max=200000, value=2000, format="%d").props("outlined dense color=cyan").classes("w-full")
+                es = ui.input("Start", value="18:00").props("outlined dense color=primary").classes("flex-1")
+                ee = ui.input("End", value="21:00").props("outlined dense color=primary").classes("flex-1")
+            att = ui.number("Expected attendance", min=1, max=200000, value=2000, format="%d").props("outlined dense color=primary").classes("w-full")
 
             def add_event() -> None:
                 user = ctx.check(*OPS)
@@ -436,8 +580,8 @@ def alert_form(ctx: Ctx) -> None:
         section_title("Passenger notice")
         ui.label("Broadcast a service delay or stop notice to all passengers.").classes("tiq-muted text-xs")
         kind = ui.toggle({"service_delay": "Service delay", "stop_notice": "Stop notice"}, value="service_delay") \
-            .props("no-caps color=grey-9 toggle-color=cyan")
-        msg = ui.input("Message").props("outlined dense color=cyan maxlength=300 counter").classes("w-full")
+            .props("no-caps color=blue-grey-1 text-color=dark toggle-color=primary")
+        msg = ui.input("Message").props("outlined dense color=primary maxlength=300 counter").classes("w-full")
 
         def send() -> None:
             user = ctx.check(*OPS)
@@ -467,16 +611,16 @@ def lab(ctx: Ctx) -> None:
         with card("w-full lg:w-[380px]"):
             section_title("Scenario", "WHAT-IF SIMULATION LAB", "SIMULATED")
             routes = ui.select(_route_opts(), multiple=True, label="Routes (empty = whole network)", with_input=True) \
-                .props("outlined dense use-chips color=cyan").classes("w-full")
+                .props("outlined dense use-chips color=primary").classes("w-full")
             ui.label("Passenger demand ×").classes("text-sm mt-2")
-            dm = ui.slider(min=0.5, max=2.5, step=0.05, value=1.0).props("label-always color=cyan")
+            dm = ui.slider(min=0.5, max=2.5, step=0.05, value=1.0).props("label-always color=primary")
             ui.label("Extra buses per route").classes("text-sm mt-2")
-            eb = ui.slider(min=-3, max=5, step=1, value=0).props("label-always color=cyan markers")
+            eb = ui.slider(min=-3, max=5, step=1, value=0).props("label-always color=primary markers")
             ui.label("Bus capacity").classes("text-sm mt-2")
-            cap = ui.slider(min=30, max=120, step=5, value=60).props("label-always color=cyan")
-            use_int = ui.switch("Set departure interval instead of fleet").props("color=cyan")
+            cap = ui.slider(min=30, max=120, step=5, value=60).props("label-always color=primary")
+            use_int = ui.switch("Set departure interval instead of fleet").props("color=primary")
             ui.label("Departure interval (min)").classes("text-sm").bind_visibility_from(use_int, "value")
-            iv = ui.slider(min=5, max=60, step=1, value=15).props("label-always color=cyan").bind_visibility_from(use_int, "value")
+            iv = ui.slider(min=5, max=60, step=1, value=15).props("label-always color=primary").bind_visibility_from(use_int, "value")
 
             async def go() -> None:
                 user = ctx.check(*OPS)
@@ -507,7 +651,7 @@ def lab(ctx: Ctx) -> None:
                         for key, label, dec, lower_better in METRICS:
                             d = p[key] - b[key]
                             good = None if lower_better is None or d == 0 else ((d < 0) == lower_better)
-                            color = "#8a9bb8" if good is None else "#34d399" if good else "#f05252"
+                            color = "#64748b" if good is None else "#059669" if good else "#dc2626"
                             with ui.element("div").classes("tiq-card-flat p-3 tiq-enter"):
                                 ui.label(label).classes("tiq-muted text-xs")
                                 ui.label(f"{b[key]:,.{dec}f} → {p[key]:,.{dec}f}").classes("tiq-mono text-base")
@@ -518,9 +662,9 @@ def lab(ctx: Ctx) -> None:
                     o = echart_base()
                     keys = [("passengers_served", "Served"), ("unserved_passengers", "Unserved"), ("seat_capacity", "Seats")]
                     o.update({"xAxis": {"type": "category", "data": [k[1] for k in keys]},
-                              "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "#22304d"}}},
+                              "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "#e2ecf5"}}},
                               "series": [{"name": "Current", "type": "bar", "data": [b[k] for k, _ in keys], "itemStyle": {"color": "#475569", "borderRadius": 4}},
-                                         {"name": "Scenario", "type": "bar", "data": [p[k] for k, _ in keys], "itemStyle": {"color": "#22d3ee", "borderRadius": 4}}]})
+                                         {"name": "Scenario", "type": "bar", "data": [p[k] for k, _ in keys], "itemStyle": {"color": "#0284c7", "borderRadius": 4}}]})
                     ui.echart(o).classes("w-full h-72")
 
 
@@ -559,11 +703,11 @@ async def analytics_view(ctx: Ctx) -> None:
             section_title("Demand vs seat capacity today", label="SYNTHETIC")
             o = echart_base()
             o.update({"xAxis": {"type": "category", "data": [h["hour"] for h in hourly]},
-                      "yAxis": [{"type": "value", "splitLine": {"lineStyle": {"color": "#22304d"}}},
+                      "yAxis": [{"type": "value", "splitLine": {"lineStyle": {"color": "#e2ecf5"}}},
                                 {"type": "value", "name": "trips", "splitLine": {"show": False}}],
                       "series": [{"name": "Demand", "type": "line", "smooth": True, "areaStyle": {"opacity": .15},
-                                  "itemStyle": {"color": "#22d3ee"}, "data": [h["demand"] for h in hourly]},
-                                 {"name": "Seat capacity", "type": "line", "itemStyle": {"color": "#f5b83d"},
+                                  "itemStyle": {"color": "#0284c7"}, "data": [h["demand"] for h in hourly]},
+                                 {"name": "Seat capacity", "type": "line", "itemStyle": {"color": "#d97706"},
                                   "lineStyle": {"type": "dashed"}, "data": [h["seat_capacity"] for h in hourly]},
                                  {"name": "Scheduled trips (GTFS)", "type": "bar", "yAxisIndex": 1,
                                   "itemStyle": {"color": "rgba(20,184,166,.35)"}, "data": [h["scheduled_trips"] for h in hourly]}]})
@@ -578,4 +722,4 @@ async def analytics_view(ctx: Ctx) -> None:
             ui.label(f"Fleet in service: {s['fleet_in_service_pct']}% · relief dispatches: {s['relief_dispatches']} · "
                      f"riders queued after missing a bus: {s['queued_missed_passengers']} · reports (24h): {s['reports_24h']}") \
                 .classes("tiq-muted text-xs mt-2")
-    ui.button("Refresh", icon="refresh", on_click=analytics_view.refresh).props("flat dense no-caps color=cyan")
+    ui.button("Refresh", icon="refresh", on_click=analytics_view.refresh).props("flat dense no-caps color=primary")

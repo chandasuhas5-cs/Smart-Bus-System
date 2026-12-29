@@ -10,9 +10,8 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-from app.core.config import settings
 from app.database.db import get_conn, iso, one, rows, utcnow
 from app.services import app_settings, network
 

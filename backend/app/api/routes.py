@@ -38,7 +38,8 @@ def health():
 
 @router.get("/config/map")
 def map_config():
-    return {"tile_url": settings.tile_url, "attribution": settings.tile_attribution, "bounds": network.network_bounds()}
+    return {"tile_url": settings.tile_url, "attribution": settings.tile_attribution,
+            "bounds": network.network_bounds(), "bus_capacity": settings.bus_capacity}
 
 
 @router.get("/routes")
@@ -156,7 +157,8 @@ def my_bookings(s=Depends(PASSENGER)):
 @router.post("/bookings", status_code=201)
 def new_booking(body: S.BookingIn, s=Depends(PASSENGER)):
     try:
-        return passenger.create_booking(s["user"]["id"], body.route_id, body.origin_stop, body.destination_stop)
+        return passenger.create_booking(s["user"]["id"], body.route_id, body.origin_stop, body.destination_stop,
+                                        payment_method=body.payment_method)
     except LookupError as exc:
         _404(str(exc))
     except ValueError as exc:
@@ -251,6 +253,31 @@ def approve(body: S.DispatchApproveIn, request: Request, s=Depends(OPERATOR_RECE
                   client_ip(request))
         raise HTTPException(409, str(exc))
     except (ValueError, PermissionError) as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.get("/operator/bookings")
+def operator_bookings(_s=Depends(OPERATOR)):
+    return {"bookings": dispatch_service.active_bookings(), "available_buses": dispatch_service.available_buses()}
+
+
+@router.post("/operator/dispatch/assign")
+def manual_assign(body: S.DispatchApproveIn, s=Depends(OPERATOR_RECENT)):
+    try:
+        return dispatch_service.manual_assign_bus(s["user"], body.route_id, body.bus_id)
+    except LookupError as exc:
+        _404(str(exc))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.post("/operator/buses/{bus_id}/release")
+def operator_release_bus(bus_id: str, s=Depends(OPERATOR_RECENT)):
+    try:
+        return dispatch_service.release_bus(s["user"], bus_id)
+    except LookupError as exc:
+        _404(str(exc))
+    except ValueError as exc:
         raise HTTPException(409, str(exc))
 
 

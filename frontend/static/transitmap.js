@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const CROWD = { Low: '#34d399', Moderate: '#eab308', High: '#f97316', Extreme: '#f05252' };
+  const CROWD = { Low: '#059669', Moderate: '#d97706', High: '#ea580c', Extreme: '#dc2626' };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const getJSON = async (url) => { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); };
   const levelFromLoad = (lf) => lf == null ? null : lf > 1.05 ? 'Extreme' : lf > 0.9 ? 'High' : lf > 0.6 ? 'Moderate' : 'Low';
@@ -48,6 +48,7 @@
 
     async init() {
       const cfg = await config();
+      this.busCapacity = cfg.bus_capacity || 60;
       const preview = this.opts.mode === 'preview';
       this.map = L.map(this.el, { zoomControl: !preview, scrollWheelZoom: !preview, preferCanvas: true, attributionControl: true });
       L.tileLayer(cfg.tile_url, { maxZoom: 19, attribution: cfg.attribution + ' | Transit data: HDBRTS GTFS via Reclaim Chennai' }).addTo(this.map);
@@ -65,7 +66,7 @@
       legend.onAdd = () => {
         const d = L.DomUtil.create('div', 'tiq-legend');
         d.innerHTML = '<b>Crowding (estimated)</b><br>' + Object.entries(CROWD).map(([k, c]) => `<i style="background:${c}"></i>${k}`).join('<br>') +
-          '<br><i style="background:#22d3ee"></i>Stop, no estimate<br><span style="color:#f5b83d">&#9632;</span> Bus position: SIMULATED';
+          '<br><i style="background:#0284c7"></i>Stop, no estimate<br><span style="color:#0284c7">&#9632;</span> Bus position: SIMULATED';
         return d;
       };
       legend.addTo(this.map);
@@ -76,14 +77,14 @@
     stopColor(id) {
       const rep = this.crowd.stop_reports && this.crowd.stop_reports[id];
       const lvl = rep && rep.level ? rep.level : levelFromLoad(this.crowd.stop_load && this.crowd.stop_load[id]);
-      return lvl ? CROWD[lvl] : '#22d3ee';
+      return lvl ? CROWD[lvl] : '#0284c7';
     }
 
     async renderStops() {
       const list = await stops();
       const cluster = L.markerClusterGroup({ chunkedLoading: true, showCoverageOnHover: false, maxClusterRadius: 45, disableClusteringAtZoom: 16 });
       for (const s of list) {
-        const m = L.circleMarker([s.lat, s.lon], { radius: 6, weight: 2, color: '#0a1020', fillColor: this.stopColor(s.stop_id), fillOpacity: 0.95 });
+        const m = L.circleMarker([s.lat, s.lon], { radius: 6, weight: 2, color: '#ffffff', fillColor: this.stopColor(s.stop_id), fillOpacity: 0.96 });
         m.bindTooltip(esc(s.name), { direction: 'top', offset: [0, -4] });
         m.on('click', () => this.openStop(s, m));
         this.stopMarkers.set(s.stop_id, m);
@@ -132,16 +133,22 @@
 
     async showRoute(routeId, fit = true) {
       this.clearRoute();
-      const [veh, rs] = await Promise.all([getJSON(`/api/routes/${encodeURIComponent(routeId)}/vehicles`), getJSON(`/api/routes/${encodeURIComponent(routeId)}/stops`)]);
+      let veh, rs;
+      try {
+        [veh, rs] = await Promise.all([getJSON(`/api/routes/${encodeURIComponent(routeId)}/vehicles`), getJSON(`/api/routes/${encodeURIComponent(routeId)}/stops`)]);
+      } catch (e) {
+        console.warn('Could not load route', routeId, e);
+        return null;
+      }
       const coords = veh.geometry;
       if (!coords.length) return;
       this.routeLayer = L.layerGroup([
-        L.polyline(coords, { color: '#0a1020', weight: 8, opacity: 0.8 }),
-        L.polyline(coords, { color: '#22d3ee', weight: 4, opacity: 0.95 }),
-        ...rs.stops.map((s, i) => L.circleMarker([s.lat, s.lon], { radius: i === 0 || i === rs.stops.length - 1 ? 6 : 3.5, color: '#22d3ee', weight: 2, fillColor: '#0a1020', fillOpacity: 1 })
+        L.polyline(coords, { color: '#ffffff', weight: 9, opacity: 0.95 }),
+        L.polyline(coords, { color: '#0284c7', weight: 4.5, opacity: 0.95 }),
+        ...rs.stops.map((s, i) => L.circleMarker([s.lat, s.lon], { radius: i === 0 || i === rs.stops.length - 1 ? 6.5 : 4, color: '#0284c7', weight: 2.5, fillColor: '#ffffff', fillOpacity: 1 })
           .bindTooltip(`${esc(s.name)}`)),
       ]).addTo(this.map);
-      if (fit) this.map.fitBounds(L.latLngBounds(coords), { padding: [30, 30] });
+      if (fit) { this.map.invalidateSize(); this.map.fitBounds(L.latLngBounds(coords), { padding: [30, 30] }); }
       this.startVehicles(routeId, veh);
       this.vehRefresh = setInterval(async () => { try { this.startVehicles(routeId, await getJSON(`/api/routes/${encodeURIComponent(routeId)}/vehicles`)); } catch (e) { } }, 60000);
       return veh.vehicles.length;
@@ -155,7 +162,7 @@
       const markers = veh.vehicles.map((v) => {
         const icon = L.divIcon({ className: '', html: `<div class="tiq-bus">BUS<br><span style="font-weight:500">SIM</span></div>`, iconSize: [30, 26], iconAnchor: [15, 13] });
         const m = L.marker(coords[0], { icon, keyboard: false }).bindPopup(
-          `<h4>${esc(v.vehicle_id)}</h4><div>Route ${esc(routeId)} &middot; ${esc(v.headsign)}</div><div>Capacity: 60 (assumed)</div>` +
+          `<h4>${esc(v.vehicle_id)}</h4><div>Route ${esc(routeId)} &middot; ${esc(v.headsign)}</div><div>Capacity: ${esc(this.busCapacity || 60)} (assumed)</div>` +
           `<div style="margin-top:6px"><span class="tiq-chip sim">SIMULATED</span> Position derived from the GTFS timetable &mdash; not live GPS.</div>`);
         return { v, m, on: false };
       });
@@ -177,14 +184,15 @@
       try {
         const data = await getJSON('/api/routes?limit=700');
         const busy = data.routes.filter((r) => r.trip_count > 0).sort((a, b) => b.trip_count - a.trip_count).slice(0, 10);
-        const colors = ['#22d3ee', '#14b8a6', '#38bdf8', '#2dd4bf', '#67e8f9'];
+        const colors = ['#0284c7', '#0d9488', '#0ea5e9', '#2563eb', '#0369a1'];
         this.previewLayers = [];
         for (const [i, r] of busy.entries()) {
           const veh = await getJSON(`/api/routes/${encodeURIComponent(r.route_id)}/vehicles`);
           if (!veh.geometry.length) continue;
-          L.polyline(veh.geometry, { color: colors[i % colors.length], weight: 3, opacity: 0.75 }).addTo(this.map);
+          L.polyline(veh.geometry, { color: '#ffffff', weight: 6, opacity: 0.7 }).addTo(this.map);
+          L.polyline(veh.geometry, { color: colors[i % colors.length], weight: 3.5, opacity: 0.85 }).addTo(this.map);
           const coords = veh.geometry, cum = cumulative(coords), t0 = performance.now();
-          const dots = veh.vehicles.map((v) => ({ v, m: L.circleMarker(coords[0], { radius: 5, color: '#0a1020', weight: 2, fillColor: '#f5b83d', fillOpacity: 1 }) }));
+          const dots = veh.vehicles.map((v) => ({ v, m: L.circleMarker(coords[0], { radius: 6, color: '#ffffff', weight: 2, fillColor: '#0f172a', fillOpacity: 1 }) }));
           const tick = () => {
             const now = veh.now_sec + (performance.now() - t0) / 1000;
             for (const d of dots) { const f = fractionAt(d.v.timeline, now); if (f == null) { d.m.remove(); continue; } d.m.setLatLng(pointAt(coords, cum, f)); if (!this.map.hasLayer(d.m)) d.m.addTo(this.map); }
@@ -197,16 +205,26 @@
 
   window.TIQ = {
     maps: {},
+    pendingRoutes: {},
     async mount(elId, opts) {
       const el = document.getElementById(elId);
       if (!el || !window.L) return;
-      if (this.maps[elId]) { this.maps[elId].map.invalidateSize(); return; }
+      if (this.maps[elId]) {
+        this.maps[elId].map.invalidateSize();
+        if (this.pendingRoutes[elId]) { const rid = this.pendingRoutes[elId]; delete this.pendingRoutes[elId]; await this.maps[elId].showRoute(rid); }
+        return;
+      }
       const tm = new TransitMap(el, opts);
       this.maps[elId] = tm;
       await tm.init();
+      if (this.pendingRoutes[elId]) { const rid = this.pendingRoutes[elId]; delete this.pendingRoutes[elId]; await tm.showRoute(rid); }
       new ResizeObserver(() => tm.map && tm.map.invalidateSize()).observe(el);
     },
-    showRoute(elId, routeId) { const m = this.maps[elId]; return m ? m.showRoute(routeId) : null; },
+    showRoute(elId, routeId) {
+      const m = this.maps[elId];
+      if (!m || !m.map) { this.pendingRoutes[elId] = routeId; return null; }
+      return m.showRoute(routeId);
+    },
     clearRoute(elId) { const m = this.maps[elId]; if (m) m.clearRoute(); },
     focusStop(elId, stopId) { const m = this.maps[elId]; if (m) m.focusStop(stopId); },
     refreshCrowd(elId) { const m = this.maps[elId]; if (m) m.refreshCrowd().then(() => m.recolorStops()); },

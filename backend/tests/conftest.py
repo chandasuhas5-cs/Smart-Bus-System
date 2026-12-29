@@ -10,6 +10,7 @@ os.environ.update({
     "DATABASE_PATH": str(Path(_TMP) / "test.db"), "COOKIE_SECURE": "false", "PUBLIC_URL": "http://testserver",
     "ADMIN_EMAILS": "boss@example.test,sneaky@example.test", "OPERATOR_EMAILS": "",
     "APP_SECRET_KEY": "test-secret-key-not-for-production",
+    "OPERATOR_ACCESS_KEY": "test-op-key",
 })
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
@@ -29,7 +30,8 @@ def app():
 def client(app):
     from fastapi.testclient import TestClient
     from app.core import security
-    for lim in (security.login_ip_limiter, security.register_limiter, security.mfa_limiter, security.reset_limiter):
+    for lim in (security.login_ip_limiter, security.operator_gate_limiter, security.register_limiter,
+                security.mfa_limiter, security.reset_limiter):
         lim.reset()
     with TestClient(app, base_url="http://testserver") as c:
         yield c

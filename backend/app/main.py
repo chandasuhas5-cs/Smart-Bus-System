@@ -6,12 +6,11 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
 
 from fastapi import FastAPI
 
 from app.api import auth_routes, routes
-from app.core.config import PROJECT_DIR, settings
+from app.core.config import PROJECT_DIR
 from app.core.middleware import SecurityMiddleware
 from app.database.db import get_conn, init_db, one
 from app.services import seed
